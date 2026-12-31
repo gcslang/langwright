@@ -1,0 +1,8 @@
+[package]
+name = "trial-counter"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Linked only by the two temporary observation examples.
+[workspace]

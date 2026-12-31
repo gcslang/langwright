@@ -1,0 +1,15 @@
+[package]
+name = "langwright-headless"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+langwright-syntax = { path = "../../crates/langwright-syntax" }
+langwright-source = { path = "../../crates/langwright-source" }
+langwright-query = { path = "../../crates/langwright-query" }
+
+[lints]
+workspace = true
