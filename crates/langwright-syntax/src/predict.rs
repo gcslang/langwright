@@ -27,6 +27,9 @@ pub trait Grammar: Language {
     const ERROR: Self::Kind;
     /// End sentinel, never emitted.
     const EOF: Self::Kind;
+    /// Maximum live rule, field and infix nesting. The parser caps this
+    /// at 128 even when a handwritten implementation requests more.
+    const NESTING_LIMIT: usize = 64;
     /// Consume one nonempty prefix.
     fn scan(text: &str) -> Token<Self::Kind>;
 }
@@ -136,7 +139,7 @@ impl<'s, L: Grammar> Parser<'s, L> {
     }
     /// A balanced rule or named field. Bound mutually recursive rules.
     pub fn node(&mut self, k: L::Kind, body: impl FnOnce(&mut Self)) {
-        if self.depth >= 64 {
+        if self.depth >= L::NESTING_LIMIT.min(128) {
             self.stop("nesting limit exceeded");
             return;
         }
@@ -225,7 +228,7 @@ impl<L: Grammar> InfixParser for Chain<'_, '_, L> {
     }
     fn shift(&mut self, _: Option<L::Kind>, op: L::Kind) -> Result<(), ()> {
         self.count += 1;
-        if self.count > 128 || self.parser.depth >= 64 {
+        if self.count > 128 || self.parser.depth >= L::NESTING_LIMIT.min(128) {
             return Err(());
         }
         self.parser.depth += 1;

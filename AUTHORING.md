@@ -60,6 +60,8 @@ Use one declaration per line. Separate terms with whitespace. Blank lines and li
 | `start Sheet` | One root node. The root can be empty and cannot be referenced by other rules. |
 | `token Let let` | Match the complete word. A longer identifier such as `letter` stays a Word. |
 | `token End </` | Longest matching punctuation literal wins. No quoting or escapes. |
+| `nesting 96` | Optional nesting limit from 1 to 128, counting active rules, named field nodes and pending infix operators. Defaults to 64. |
+| `quoted Text "` | Opt into a double-quoted token. The terminal name is chosen by the grammar. |
 | `node Pair = first:Word Equal second:Word` | A sequence. Unlabelled punctuation remains in the tree. Each label generates an accessor. |
 | `choice Item = Pair \| Note` | Predict from one significant token. Read the active branch using `as_Pair()` or `as_Note()`. |
 | `expr Sum = Atom left:Plus,Minus left:Times right:Power` | Levels run from loose to tight. Each level states associativity. Read `value()`, then `atom()` or `left()`, `operator()` and `right()`. |
@@ -69,11 +71,21 @@ Use `?`, `*` and `+` on a symbol for optional, zero-or-more and one-or-more. Fac
 
 The scanner groups whitespace as trivia. Word starts with an alphabetic scalar or underscore and continues with alphanumeric scalars or underscores. Number is ASCII digits. An unknown scalar consumes its UTF-8 bytes and becomes Error. Whitespace is preserved. Eof is a sentinel. Kinds are local to one generated grammar and their numeric values are unsuitable for persistence.
 
+A grammar can declare one double-quoted terminal. For example,
+`quoted Text "` allows `choice Atom = Word | Number | Text`. The token
+includes the delimiters and retains every source byte. A backslash protects
+the following scalar from ending the token. The first unescaped closing
+quote ends it. A raw CR, LF or end of input ends an unfinished token, even
+after a backslash. The line break stays available to the surrounding
+grammar. Validate the closing quote and decode escapes in the consumer.
+A punctuation token starting with `"` conflicts with the quoted terminal.
+Grammars without this declaration keep their existing scanner.
+
 The compiler computes possible first tokens and following tokens through rule references. It rejects ambiguous choices and quantified boundaries, duplicate fields or literals, left recursion, non-root rules that can succeed without consuming input, unreachable rules and recursion without a finite base case. For example, `node Sheet = Word? Word` fails because the first Word could belong to either position. Factor the common prefix or introduce a delimiter. [Diagnostic tests](crates/langwright-grammar/tests/validation.rs) give more examples.
 
 ## Recovery and editor checks
 
-A missing token leaves the next token untouched. Repetition skips damaged spans into Error nodes until another item, a following token, an explicit boundary or EOF. No recovery synthesises source bytes. The generated runtime bounds syntax reports at 64, active nesting at 64 including slots and pending operators, and infix operators at 128 per chain. A limit stops parsing and preserves the remaining bytes. These are initial toolkit policies. Languages needing their own limits can use the lower-level parser interfaces.
+A missing token leaves the next token untouched. Repetition skips damaged spans into Error nodes until another item, a following token, an explicit boundary or EOF. No recovery synthesises source bytes. The generated runtime bounds syntax reports at 64, active nesting at 64 by default including slots and pending operators, and infix operators at 128 per chain. A limit stops parsing and preserves the remaining bytes. These are initial toolkit policies. Languages needing their own limits can use the lower-level parser interfaces.
 
 [The workflow tests](consumers/folio/tests/workflow.rs) check every character prefix of the examples, Unicode substitutions, deep inputs, associativity and malformed siblings. They also navigate across a supplementary Unicode scalar using UTF-16 positions, repair a closing tag, apply an edit and reject the previous revision's fix. Folio rebuilds syntax on edits. It exposes editor operations in process. No LSP server or GUI is required.
 

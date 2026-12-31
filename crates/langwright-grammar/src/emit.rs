@@ -31,6 +31,9 @@ lw::kinds!{ Kind, ALL; Space, Error, Eof, Word, Number, Binary,
         };
         write!(dst, "{literal:?}=>K::{name},").unwrap();
     }
+    if let Some(name) = &g.quoted {
+        write!(out, "{name},").unwrap();
+    }
     for (name, r) in &g.rules {
         write!(out, "{name},").unwrap();
         for p in &r.parts {
@@ -67,7 +70,13 @@ impl Grammar for Language {
     const EOF:K=K::Eof;
     const ERROR:K=K::Error;
     const SPACE:K=K::Space;
-    fn scan(text:&str)->lw::Token<K>{
+"#,
+    );
+    if let Some(limit) = g.nesting {
+        writeln!(out, "    const NESTING_LIMIT:usize={limit};").unwrap();
+    }
+    out.push_str(
+        r#"    fn scan(text:&str)->lw::Token<K>{
         let c=text.chars().next().unwrap();
         let (kind,len)=if c.is_whitespace(){
             (K::Space,text.len()-text.trim_start().len())
@@ -84,6 +93,25 @@ impl Grammar for Language {
         }else{
 "#,
     );
+    if let Some(name) = &g.quoted {
+        // Preserve the spelling for the host to validate. Even an unfinished
+        // literal consumes its opener and leaves the next line for recovery.
+        writeln!(
+            out,
+            r#"            if c == '"' {{
+                let mut len = 1;
+                let mut escaped = false;
+                for ch in text[1..].chars() {{
+                    if matches!(ch, '\r' | '\n') {{ break; }}
+                    len += ch.len_utf8();
+                    if !escaped && ch == '"' {{ break; }}
+                    escaped = !escaped && ch == '\\';
+                }}
+                return lw::Token{{kind:K::{name},len:len as u32}};
+            }}"#
+        )
+        .unwrap();
+    }
     if !punctuation.is_empty() {
         out.push_str("if let Some(t)=punctuation(text){return t;}");
     }

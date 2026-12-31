@@ -28,6 +28,8 @@ struct Rule {
 struct Grammar {
     root: String,
     tokens: Map<String, String>,
+    quoted: Option<String>,
+    nesting: Option<usize>,
     rules: Map<String, Rule>,
     first: Sets,
     follow: Sets,
@@ -157,6 +159,18 @@ pub fn compile(text: &str) -> Result<String> {
             start = n;
             continue;
         }
+        if *form == "nesting" {
+            if !tail.is_empty() || g.nesting.is_some() {
+                return Err(format!("{n}: expected a single nesting declaration"));
+            }
+            let limit = name
+                .parse::<usize>()
+                .ok()
+                .filter(|n| (1..=128).contains(n))
+                .ok_or_else(|| format!("{n}: expected nesting limit from 1 to 128"))?;
+            g.nesting = Some(limit);
+            continue;
+        }
         if *form == "recover"
             && let ["before", sync @ ..] = tail
             && !sync.is_empty()
@@ -179,8 +193,22 @@ pub fn compile(text: &str) -> Result<String> {
             return Err(format!("{n}: {name} already defined at line {old}"));
         }
         match (*form, tail) {
+            ("quoted", ["\""]) => {
+                if g.quoted.is_some() {
+                    return Err(format!("{n}: duplicate quoted delimiter"));
+                }
+                if g.tokens.values().any(|literal| literal.starts_with('"')) {
+                    return Err(format!("{n}: quoted delimiter conflicts with a literal"));
+                }
+                g.quoted = Some(name.to_string());
+            }
             ("token", [literal]) => {
                 let first = literal.chars().next().unwrap();
+                if first == '"' && g.quoted.is_some() {
+                    return Err(format!(
+                        "{n}: literal {literal} conflicts with quoted delimiter"
+                    ));
+                }
                 if first.is_ascii_digit()
                     || ((first.is_alphabetic() || first == '_')
                         && !literal.chars().all(|c| c.is_alphanumeric() || c == '_'))
@@ -209,7 +237,9 @@ pub fn compile(text: &str) -> Result<String> {
 
 impl Grammar {
     fn terminal(&self, s: &str) -> bool {
-        matches!(s, "Word" | "Number") || self.tokens.contains_key(s)
+        matches!(s, "Word" | "Number")
+            || self.tokens.contains_key(s)
+            || self.quoted.as_deref() == Some(s)
     }
     fn suffix(&self, parts: &[Part], parent: &str) -> Names {
         let mut set = Names::new();
@@ -225,10 +255,12 @@ impl Grammar {
     fn validate(&mut self) -> Result<()> {
         let mut edges = Sets::new();
         let mut reachable = Names::from([self.root.clone()]);
-        let mut variants = 7 + self.tokens.len() + self.rules.len();
+        let mut variants =
+            7 + self.tokens.len() + usize::from(self.quoted.is_some()) + self.rules.len();
         for name in self
             .tokens
             .keys()
+            .chain(&self.quoted)
             .map(String::as_str)
             .chain(["Word", "Number"])
         {
@@ -403,5 +435,80 @@ impl Grammar {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compile;
+
+    #[test]
+    fn nesting_is_bounded_and_opt_in() {
+        let language = "start File\nnode File = Word";
+        assert!(!compile(language).unwrap().contains("NESTING_LIMIT"));
+        for limit in [1, 64, 96, 128] {
+            let code = compile(&format!("nesting {limit}\n{language}")).unwrap();
+            assert!(code.contains(&format!("const NESTING_LIMIT:usize={limit};")));
+        }
+        for invalid in ["0", "129", "-1", "12 extra", "96\nnesting 96"] {
+            assert!(compile(&format!("nesting {invalid}\n{language}")).is_err());
+        }
+    }
+
+    #[test]
+    fn quoted_is_a_terminal_in_choices_captures_and_recovery() {
+        let grammar = r#"start File
+quoted Text "
+token Semi ;
+node File = words:Word* title:Text Semi values:Value*
+choice Value = Text | Number
+recover File.words before Text"#;
+        let code = compile(grammar).unwrap();
+        assert!(code.contains("p.expect(K::Text)"));
+        assert!(code.contains("r#title(&self)->Option<Token>"));
+        assert!(code.contains("r#as_Text(&self)->Option<Token>"));
+        assert!(code.contains("return lw::Token{kind:K::Text,"));
+        assert_eq!(compile(grammar).unwrap(), code);
+    }
+
+    #[test]
+    fn quoted_requires_one_double_quote_and_a_valid_name() {
+        for declaration in [
+            "quoted Text",
+            "quoted Text '",
+            "quoted Text \"\"",
+            "quoted Text \\\"",
+            "quoted Text \" extra",
+            "quoted Word \"",
+            "quoted text \"",
+        ] {
+            let error =
+                compile(&format!("start File\n{declaration}\nnode File = Word")).unwrap_err();
+            assert!(error.starts_with("2:"), "{declaration}: {error}");
+        }
+    }
+
+    #[test]
+    fn quoted_owns_every_literal_starting_with_a_double_quote() {
+        for other in [
+            "token Quote \"",
+            "token Open \"{",
+            "quoted Other \"",
+            "token Text +",
+        ] {
+            let quoted = "quoted Text \"";
+            for (a, b) in [(quoted, other), (other, quoted)] {
+                let grammar = format!("start File\n{a}\n{b}\nnode File = Word");
+                let error = compile(&grammar).unwrap_err();
+                assert!(error.starts_with("3:"), "{grammar}: {error}");
+            }
+        }
+    }
+
+    #[test]
+    fn ordinary_quote_tokens_keep_the_literal_scanner() {
+        let code = compile("start File\ntoken Quote \"\nnode File = Quote").unwrap();
+        assert!(code.contains("punctuation -> K"));
+        assert!(!code.contains("let mut escaped"));
     }
 }
