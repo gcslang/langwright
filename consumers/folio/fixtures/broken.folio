@@ -1,0 +1,3 @@
+let : Int = 1;
+let width: Int = 2;
+<panel size={width + }><row>{missing}</row></pan>

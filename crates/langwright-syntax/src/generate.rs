@@ -49,20 +49,37 @@ macro_rules! literals {
 /// Generate recursive descent methods inside a parser impl. Each clause
 /// emits one balanced node, consumes a token, invokes a rule/hook, or
 /// chooses a sequence by lookahead. Recovery hooks control synchronization.
-/// No implicit repetition or backtracking.
+/// Declarative `call` hooks return unit. Use a typed rule and `?` to propagate
+/// errors, or explicitly handle them in a unit-returning recovery hook.
+///
+/// ```compile_fail,E0308
+/// #![allow(unused_must_use)]
+/// struct Parser;
+/// impl Parser {
+///     fn read(&mut self) -> Result<(), ()> { Err(()) }
+///     langwright_syntax::productions! { fn item { call(read) } }
+/// }
+/// ```
 #[macro_export]
 macro_rules! productions {
+    // A typed projection hook can use ? or return early. The surrounding
+    // scope still closes before the caller handles success or recovery.
+    ($($(#[$meta:meta])* fn $rule:ident ($($arg:ident : $ty:ty),*) -> $result:ty = $kind:expr => |$p:ident| $body:block)+) => {
+        $($(#[$meta])* fn $rule(&mut self,$($arg:$ty),*) -> $result {
+            $crate::scoped(self,$kind,|$p| $body)
+        })+
+    };
     ($($(#[$meta:meta])* fn $rule:ident { $($op:ident $args:tt)* })+) => {
         $($(#[$meta])* fn $rule(&mut self) {
             $($crate::productions!(@step self $op $args);)*
         })+
     };
     (@step $p:ident node ($kind:expr, { $($op:ident $args:tt)* })) => {{
-        $p.start($kind);
-        $($crate::productions!(@step $p $op $args);)*
-        $p.finish();
+        $crate::scoped($p, $kind, |parser| {
+            $($crate::productions!(@step parser $op $args);)*
+        });
     }};
-    (@step $p:ident call ($hook:ident)) => { $p.$hook() };
+    (@step $p:ident call ($hook:ident)) => {{ let () = $p.$hook(); }};
     (@step $p:ident take ($n:literal)) => { for _ in 0..$n { $p.bump(); } };
     (@step $p:ident optional ($kind:expr, { $($op:ident $args:tt)* })) => {
         if $p.current()==$kind {
@@ -79,10 +96,20 @@ macro_rules! productions {
     };
 }
 
-/// Generate fallible typed views for direct children by occurrence.
+/// Generate direct child views. Every form validates the node with the child type’s cast.
 /// Use distinct node kinds when omitted earlier fields must retain a slot.
 #[macro_export]
 macro_rules! children {
+    ($($(#[$meta:meta])* $field:ident: $child:ident = $kind:expr,)+) => {
+        $($(#[$meta])* pub fn $field(&self) -> Option<$child> {
+            self.0.first_child_by_kind(&|kind| kind==$kind).and_then($child::cast)
+        })+
+    };
+    ($($(#[$meta:meta])* $field:ident: [$child:ident],)+) => {
+        $($(#[$meta])* pub fn $field(&self) -> impl Iterator<Item=$child> {
+            self.0.children().filter_map($child::cast)
+        })+
+    };
     ($($(#[$meta:meta])* $field:ident: $child:ident[$n:literal],)+) => {
         $($(#[$meta])* pub fn $field(&self) -> Option<$child> {
             self.0.children().filter_map($child::cast).nth($n)

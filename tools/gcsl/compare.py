@@ -40,6 +40,13 @@ def prepare(folder, name):
             else:
                 shutil.rmtree(tree / package)
                 shutil.copytree(checkout / package, tree / package)
+        # Resolve sibling path dependencies from the original checkout.
+        # Published Git pins remain untouched.
+        manifest = tree / "crates/gcsl2-syntax/Cargo.toml"
+        manifest.write_text(manifest.read_text().replace(
+            '"../../../langwright/crates/langwright-syntax"',
+            json.dumps(str(ROOT / "crates/langwright-syntax")),
+        ))
         shutil.copyfile(checkout / "Cargo.lock", tree / "Cargo.lock")
     shutil.copyfile(HERE / "trace.rs", tree / "crates/gcsl2/examples/langwright_trace.rs")
     with (tree / "crates/gcsl2/Cargo.toml").open("a") as manifest:

@@ -1,0 +1,33 @@
+# A typed document language. Capture names become typed accessors.
+start Document
+token Hash #
+token Let let
+token Open <
+token End </
+token Close >
+token Colon :
+token Equal =
+token Semi ;
+token Left {
+token Right }
+token LParen (
+token RParen )
+token Plus +
+token Minus -
+token Times *
+token Power ^
+node Document = items:Item*
+choice Item = Declaration | Element | Note
+node Note = Hash words:Word+ Semi
+node Declaration = Let name:Word Colon annotation:Word initializer:Initial? Semi
+node Initial = Equal value:Expr
+node Element = Open name:Word attributes:Attribute* Close children:Content* End closing:Word Close
+node Attribute = key:Word Equal value:Binding
+choice Content = Element | Binding | Word
+node Binding = Left value:Expr Right
+expr Expr = Atom left:Plus,Minus left:Times right:Power
+choice Atom = Word | Number | Group
+node Group = LParen value:Expr RParen
+recover Element.attributes before Open End Left Let Hash
+recover Element.children before Let Hash
+recover Note.words before Open Let Hash

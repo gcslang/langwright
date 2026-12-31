@@ -45,6 +45,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "langwright-folio"
+version = "0.1.0"
+dependencies = [
+ "langwright-editor",
+ "langwright-grammar",
+ "langwright-source",
+ "langwright-syntax",
+ "lsp-types",
+]
+
+[[package]]
+name = "langwright-grammar"
+version = "0.1.0"
+
+[[package]]
 name = "langwright-headless"
 version = "0.1.0"
 dependencies = [

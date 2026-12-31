@@ -12,6 +12,9 @@ fn main() {
     // Include every UTF-8 truncation, particularly contextual keywords,
     // missing names, mode transitions and trailing incomplete operators.
     for sample in [
+        "# α\r\nimport alpha, beta as b from tools\nfn next(x: Int) { x }",
+        "fn (x: Int) { x }\nfn after() { 1 }",
+        "import name:: as alias from tools\nfn after() { 1 }",
         "import build@zlib, Toolchain::C@gcc as cc from tools\r\n",
         "import Toolchain::*, from as f from libs/host",
         "import name:: as next from x\nimport a as\nfoo from y",
@@ -31,6 +34,22 @@ fn main() {
                 parsed.nested_too_deeply(),
                 parsed.imports().collect::<Vec<_>>()
             );
+            for item in parsed.imports().flat_map(|import| import.items()) {
+                println!(
+                    "item {:?} {:?}",
+                    item.name().map(|n| n.syntax().text_range()),
+                    item.alias().map(|a| a.text())
+                );
+            }
+            for stmt in parsed.root().statements() {
+                if let gcsl2_syntax::ast::Stmt::FnDef(f) = stmt {
+                    println!(
+                        "function {:?} {:?}",
+                        f.syntax().text_range(),
+                        f.name().map(|n| n.text())
+                    );
+                }
+            }
             println!("{:#?}", parsed.syntax());
         }
     }

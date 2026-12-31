@@ -80,6 +80,15 @@ struct Parser<'a> {
     tokens: std::collections::VecDeque<Token<K>>,
     errors: usize,
 }
+impl langwright_syntax::Production<K> for Parser<'_> {
+    type Mark = ();
+    fn begin(&mut self, kind: K) {
+        self.start(kind)
+    }
+    fn end(&mut self, (): ()) {
+        self.finish()
+    }
+}
 impl Parser<'_> {
     fn start(&mut self, k: K) {
         self.builder.start_node(rowan::SyntaxKind(k as u16))
@@ -266,4 +275,15 @@ fn concurrent_requests_share_one_initializer() {
         }
     });
     assert_eq!(calls.load(Relaxed), 1);
+}
+
+#[test]
+fn a_kind_filter_cannot_bypass_a_typed_cast() {
+    struct Root(Node);
+    impl Root {
+        langwright_syntax::children! { wrong: Expression = K::Element, }
+    }
+    let root = Root(Node::new_root(parse("<Box value={π}/>", true).0));
+    assert_eq!(root.0.first_child().unwrap().kind(), K::Element);
+    assert!(root.wrong().is_none());
 }

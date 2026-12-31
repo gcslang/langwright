@@ -1,0 +1,19 @@
+[package]
+name = "langwright-folio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+langwright-syntax = { path = "../../crates/langwright-syntax" }
+langwright-source = { path = "../../crates/langwright-source" }
+langwright-editor = { path = "../../crates/langwright-editor" }
+lsp-types = "0.97"
+
+[build-dependencies]
+langwright-grammar = { path = "../../crates/langwright-grammar" }
+
+[lints]
+workspace = true

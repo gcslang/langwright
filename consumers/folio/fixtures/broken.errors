@@ -1,0 +1,4 @@
+4..5 expected syntax: [Word]
+56..57 expected syntax: [LParen, Number, Word]
+64..71 unknown name missing
+80..83 expected closing tag panel

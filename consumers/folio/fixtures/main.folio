@@ -1,0 +1,6 @@
+let count: Int = 2 + 3 * 4;
+let title: Text;
+<page width={count}>
+  <heading>{title}</heading>
+  <row>{count ^ 2 ^ 3}</row>
+</page>

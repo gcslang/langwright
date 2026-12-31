@@ -11,7 +11,7 @@ pub struct Token<K> {
     pub len: u32,
 }
 
-/// A cheap lookahead position over a token stream covering at most u32::MAX bytes.
+/// Compatibility view over raw tokens. Use [Input] for new parsers.
 #[derive(Clone, Copy)]
 pub struct Cursor<'a, K> {
     /// Complete stream, including trivia.
@@ -24,19 +24,15 @@ pub struct Cursor<'a, K> {
 
 impl<K: Copy> Cursor<'_, K> {
     /// Raw index and byte offset after skipping a prefix.
-    pub fn skip(mut self, trivia: impl Fn(K) -> bool) -> (usize, u32) {
-        while let Some(t) = self.tokens.get(self.index).filter(|t| trivia(t.kind)) {
-            self.offset += t.len;
-            self.index += 1;
-        }
-        (self.index, self.offset)
+    pub fn skip(self, trivia: impl Fn(K) -> bool) -> (usize, u32) {
+        let (index, offset) =
+            Input::new(&self.tokens[self.index..]).after_trivia(self.offset, trivia);
+        (self.index + index, offset)
     }
     /// Zero-based significant lookahead. The language supplies its EOF policy.
     pub fn nth(self, n: usize, trivia: impl Fn(K) -> bool) -> Option<K> {
-        self.tokens[self.index..]
-            .iter()
-            .filter(|t| !trivia(t.kind))
-            .nth(n)
+        Input::new(&self.tokens[self.index..])
+            .significant(n, |t| trivia(t.kind))
             .map(|t| t.kind)
     }
 }
@@ -114,3 +110,12 @@ impl<T> Resident<T> {
     }
 }
 mod generate;
+
+mod journal;
+pub use journal::{Journal, Marker};
+mod lexed;
+pub use lexed::Lexed;
+mod input;
+pub use input::{Input, Production, Projection, scoped};
+pub mod precedence;
+pub mod predict;
