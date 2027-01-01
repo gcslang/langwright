@@ -1,5 +1,8 @@
 # A typed document language. Capture names become typed accessors.
 start Document
+entry Expr
+entry Declaration
+quoted Text "
 token Hash #
 token Let let
 token Open <

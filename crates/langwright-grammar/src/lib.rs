@@ -27,6 +27,7 @@ struct Rule {
 #[derive(Default)]
 struct Grammar {
     root: String,
+    entries: Map<String, usize>,
     tokens: Map<String, String>,
     quoted: Option<String>,
     nesting: Option<usize>,
@@ -42,6 +43,7 @@ fn valid(name: &str) -> bool {
             name,
             "Self"
                 | "ALL"
+                | "ParseEntry"
                 | "Kind"
                 | "Language"
                 | "Syntax"
@@ -141,6 +143,20 @@ fn rule(line: usize, form: &str, body: &[&str]) -> Result<Rule> {
 /// Validate a grammar and emit deterministic Rust for inclusion in a module.
 /// Errors start with a one-based grammar line. See the Folio consumer for notation.
 pub fn compile(text: &str) -> Result<String> {
+    compile_with(text, "char::is_alphabetic", "char::is_alphanumeric")
+}
+
+/// Generate with host identifier predicates (Rust paths of type fn(char) -> bool).
+/// Underscore is always accepted. Keywords still match complete words.
+pub fn compile_with(text: &str, start_pred: &str, continue_pred: &str) -> Result<String> {
+    for path in [start_pred, continue_pred] {
+        if !path.split("::").all(|part| {
+            part.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        }) {
+            return Err(format!("invalid predicate path {path}"));
+        }
+    }
     let mut g = Grammar::default();
     let mut declared = Map::new();
     let mut literals = Set::new();
@@ -157,6 +173,12 @@ pub fn compile(text: &str) -> Result<String> {
         if *form == "start" && tail.is_empty() && start == 0 {
             g.root = name.to_string();
             start = n;
+            continue;
+        }
+        if *form == "entry" {
+            if !tail.is_empty() || g.entries.insert(name.to_string(), n).is_some() {
+                return Err(format!("{n}: expected one unique entry rule"));
+            }
             continue;
         }
         if *form == "nesting" {
@@ -232,7 +254,7 @@ pub fn compile(text: &str) -> Result<String> {
         return Err(format!("{}: start must name a node", start.max(1)));
     }
     g.validate()?;
-    Ok(emit::rust(&g))
+    Ok(emit::rust(&g, start_pred, continue_pred))
 }
 
 impl Grammar {
@@ -304,6 +326,13 @@ impl Grammar {
             .get_mut(&self.root)
             .unwrap()
             .insert("Eof".into());
+        for (name, line) in &self.entries {
+            if name == &self.root || !self.rules.contains_key(name) {
+                return Err(format!("{line}: invalid entry {name}"));
+            }
+            reachable.insert(name.clone());
+            self.follow.get_mut(name).unwrap().insert("Eof".into());
+        }
         // Eliminate resolved leading dependencies. Remaining cycles are left recursive.
         let mut done: Names = self
             .first
@@ -429,7 +458,7 @@ impl Grammar {
                 taken.extend(first.iter().cloned());
             }
             for op in r.ops.keys() {
-                if self.follow[name].contains(op) || taken.contains(op) {
+                if self.follow[name].contains(op) {
                     return Err(format!("{}: ambiguous operator {op} in {name}", r.line));
                 }
             }
@@ -441,6 +470,26 @@ impl Grammar {
 #[cfg(test)]
 mod tests {
     use super::compile;
+
+    #[test]
+    fn entries_extend_reachability_and_require_unique_rules() {
+        let g = "start File\nnode File = Word\nnode Other = Number";
+        assert!(compile(&format!("{g}\nentry Other")).is_ok());
+        for bad in [
+            "File",
+            "Word",
+            "Other Other",
+            "Missing",
+            "Other\nentry Other",
+        ] {
+            assert!(compile(&format!("{g}\nentry {bad}")).is_err());
+        }
+        assert!(
+            super::compile_with(g, "x();", "y")
+                .unwrap_err()
+                .contains("predicate")
+        );
+    }
 
     #[test]
     fn nesting_is_bounded_and_opt_in() {
@@ -467,7 +516,7 @@ recover File.words before Text"#;
         assert!(code.contains("p.expect(K::Text)"));
         assert!(code.contains("r#title(&self)->Option<Token>"));
         assert!(code.contains("r#as_Text(&self)->Option<Token>"));
-        assert!(code.contains("return lw::Token{kind:K::Text,"));
+        assert!(code.contains("return Some(lw::Token{kind:K::Text,"));
         assert_eq!(compile(grammar).unwrap(), code);
     }
 

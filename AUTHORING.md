@@ -94,3 +94,41 @@ For host-dependent semantics, see the independent [headless fragment](consumers/
 ## When the grammar is insufficient
 
 This first notation has one lexical mode and predictive, named rules. It omits regexes, grouped inline alternatives, contextual predicates, literal escapes and prefix or postfix declarations. The example's tags accept word content and bindings. It does not define an HTML or UI language. Use [Rust production hooks](README.md#sharing-grammar-rules-across-parsers) for custom scanners, contextual rules and fallible values. The [shared precedence driver](crates/langwright-syntax/src/precedence.rs) lets a borrowed AST parser own primary expressions, comparison checks and reductions. Generated parsers use that same driver with Rowan checkpoints. Handwritten parsers that rewind can use [journal recovery](README.md#adapting-a-parser-that-rewinds).
+
+## Bounded entries and supplied tokens
+
+Declare `entry Expr` to export a rule beside the implicit start entry. Entries can also
+be independent roots. Fence in the host first, including any host escape rules.
+Pass only the body slice, even when using the generated scanner.
+
+```rust,ignore
+let body = &host[begin..end];
+let parsed = syntax::parse_entry(syntax::ParseEntry::Expr, body, None,
+    &|| cx.checkpoint().is_err())?;
+```
+
+All offsets are relative to this slice. Add `begin` once when projecting onto the
+original revision. Trailing syntax is an issue within the slice. The scanner and
+recovery cannot see a following delimiter. The old `parse` uses the start entry
+with scanning and no cancellation.
+
+A host can pass `Some(&tokens)` instead. Supply `predict::Lexeme { kind, bytes }`
+in order, covering all UTF-8 bytes exactly once. Use Space for trivia, Error for
+invalid physical tokens and an empty range at the current boundary for a virtual
+terminal. Multiple virtuals at one boundary keep their order. Omit Eof.
+The parser checks coverage and terminal kinds, trusts classification and copies
+spelling from the slice. InvalidToken identifies the bad index or the stream
+length for incomplete coverage. For custom word boundaries use `compile_with`
+with two Rust predicate paths. Start characters must also be continuations.
+Prefix and infix uses may share a terminal when prediction is unambiguous.
+
+Branch on IssueKind, rule, enclosing field and `expected.matches(&[...])`.
+Only Missing supplies an insertion anchor. The offending bytes may still span
+a real token. Wording and expectation order are presentation details. Kinds
+belong to this grammar revision. See [entry tests](consumers/folio/tests/entries.rs).
+
+A true checkpoint discards the parse with ParseError::Cancelled. Generated scanners
+poll within long tokens, and the runtime polls while validating, looking ahead,
+consuming and draining. Host token production needs its own checkpoints. This is
+cooperative cancellation, with no wall-clock guarantee. Shared jobs should use
+their job cancellation signal and check revision validity before publication.

@@ -12,7 +12,7 @@ fn read(g: &Grammar, s: &str) -> String {
     }
 }
 
-pub(super) fn rust(g: &Grammar) -> String {
+pub(super) fn rust(g: &Grammar, start_pred: &str, continue_pred: &str) -> String {
     let mut out = String::from(
         r#"
 use langwright_syntax::{self as lw, rowan, predict::{Grammar,Parser}, precedence::Binding as BindingPower};
@@ -75,21 +75,41 @@ impl Grammar for Language {
     if let Some(limit) = g.nesting {
         writeln!(out, "    const NESTING_LIMIT:usize={limit};").unwrap();
     }
-    out.push_str(
-        r#"    fn scan(text:&str)->lw::Token<K>{
+    let mut terminals = vec!["Space", "Error", "Number", "Word"];
+    terminals.extend(g.tokens.keys().map(String::as_str));
+    terminals.extend(g.quoted.as_deref());
+    let pattern = terminals
+        .iter()
+        .map(|t| format!("K::{t}"))
+        .collect::<Vec<_>>()
+        .join("|");
+    writeln!(out, "fn terminal(k:K)->bool{{matches!(k,{pattern})}}").unwrap();
+    writeln!(
+        out,
+        r#"fn scan(text:&str)->lw::Token<K>{{ Self::scan_checked(text,&||false).unwrap() }}
+    fn scan_checked(text:&str,cancel:&dyn Fn()->bool)->Option<lw::Token<K>>{{
+        let prefix=|test:fn(char)->bool|{{
+            for (i,(at,ch)) in text.char_indices().enumerate(){{
+                if i%256==255 && cancel(){{return None}}
+                if !test(ch){{return Some(at)}}
+            }}
+            Some(text.len())
+        }};
         let c=text.chars().next().unwrap();
-        let (kind,len)=if c.is_whitespace(){
-            (K::Space,text.len()-text.trim_start().len())
-        }else if c.is_alphabetic()||c=='_'{
-            let n=text.find(|x:char|!x.is_alphanumeric()&&x!='_').unwrap_or(text.len());
-            (lw::words!{&text[..n];
-"#,
-    );
+        let (kind,len)=if c.is_whitespace(){{
+            (K::Space,prefix(char::is_whitespace)?)
+        }}else if {start_pred}(c)||c=='_'{{
+            let n=prefix(|x|{continue_pred}(x)||x=='_')?;
+            assert!(n>0,"identifier start must be a continuation");
+            (lw::words!{{&text[..n];
+"#
+    )
+    .unwrap();
     out.push_str(&words);
     out.push_str(
         r#"_=>K::Word},n)
         }else if c.is_ascii_digit(){
-            (K::Number,text.bytes().take_while(u8::is_ascii_digit).count())
+            (K::Number,prefix(|x|x.is_ascii_digit())?)
         }else{
 "#,
     );
@@ -101,25 +121,26 @@ impl Grammar for Language {
             r#"            if c == '"' {{
                 let mut len = 1;
                 let mut escaped = false;
-                for ch in text[1..].chars() {{
+                for (i,ch) in text[1..].chars().enumerate() {{
+                    if i%256==255 && cancel(){{return None}}
                     if matches!(ch, '\r' | '\n') {{ break; }}
                     len += ch.len_utf8();
                     if !escaped && ch == '"' {{ break; }}
                     escaped = !escaped && ch == '\\';
                 }}
-                return lw::Token{{kind:K::{name},len:len as u32}};
+                return Some(lw::Token{{kind:K::{name},len:len as u32}});
             }}"#
         )
         .unwrap();
     }
     if !punctuation.is_empty() {
-        out.push_str("if let Some(t)=punctuation(text){return t;}");
+        out.push_str("if let Some(t)=punctuation(text){return Some(t);}");
     }
     out.push_str(
         r#"
             (K::Error,c.len_utf8())
         };
-        lw::Token{kind,len:len as u32}
+        Some(lw::Token{kind,len:len as u32})
     }
 }
 pub struct Syntax {
@@ -129,7 +150,23 @@ pub struct Syntax {
 "#,
     );
     let root = &g.root;
-    writeln!(out,"pub fn parse(text:&str)->Option<Syntax>{{let (tree,issues)=P::parse(text,K::{root},read_{root})?; Some(Syntax{{root:Node::new_root(tree),issues}})}}").unwrap();
+    let entries = std::iter::once(root)
+        .chain(g.entries.keys())
+        .collect::<Vec<_>>();
+    out.push_str("#[derive(Clone,Copy,Debug)] pub enum ParseEntry {");
+    for name in &entries {
+        write!(out, "{name},").unwrap();
+    }
+    writeln!(out,"}} pub fn parse(text:&str)->Option<Syntax>{{parse_entry(ParseEntry::{root},text,None,&||false).ok()}}").unwrap();
+    out.push_str("pub fn parse_entry(entry:ParseEntry, text:&str, tokens:Option<&[lw::predict::Lexeme<K>]>, cancel:&dyn Fn()->bool)->Result<Syntax,lw::predict::ParseError>{let (tree,issues)=match entry {");
+    for name in entries {
+        writeln!(
+            out,
+            "ParseEntry::{name}=>P::entry(text,K::{name},tokens,cancel,body_{name}),"
+        )
+        .unwrap();
+    }
+    out.push_str("}?;Ok(Syntax{root:Node::new_root(tree),issues})}\n");
     for (name, r) in &g.rules {
         if r.form != "expr" {
             continue;
@@ -228,10 +265,15 @@ impl {name} {{
             };
             writeln!(out, "pub fn r#{field}(&self)->{ret}{{ {values} }}").unwrap();
         }
-        writeln!(out, "}}\nfn read_{name}(p:&mut P<'_>){{").unwrap();
+        out.push_str("}\n");
         if name != root {
-            writeln!(out, "p.node(K::{name}, |p|{{").unwrap();
+            writeln!(
+                out,
+                "#[inline(always)] fn read_{name}(p:&mut P<'_>){{p.node(K::{name},body_{name});}}"
+            )
+            .unwrap();
         }
+        writeln!(out, "fn body_{name}(p:&mut P<'_>){{").unwrap();
         match r.form.as_str() {
             "choice" => {
                 out.push_str("match p.current(){");
@@ -260,7 +302,8 @@ impl {name} {{
                     let s = &part.symbol;
                     let mut action = read(g, s);
                     if let Some(f) = &part.field {
-                        action = format!("p.node(K::Slot_{name}_{f},|p|{action})");
+                        writeln!(out, "p.in_field(K::Slot_{name}_{f},|p|{{").unwrap();
+                        action = format!("p.slot(K::Slot_{name}_{f},|p|{action})");
                     }
                     let first = kinds(&g.first[s]);
                     match part.quant {
@@ -275,12 +318,13 @@ impl {name} {{
                         _ if !g.terminal(s) => writeln!(out,"if [{first}].contains(&p.current()){{{action};}}else{{p.missing(&[{first}]);}}").unwrap(),
                         _ => writeln!(out,"{action};").unwrap(),
                     }
+                    if part.field.is_some() {
+                        out.push_str("});");
+                    }
                 }
             }
         }
-        if name != root {
-            out.push_str("});");
-        }
+
         out.push_str("}\n");
     }
     out
